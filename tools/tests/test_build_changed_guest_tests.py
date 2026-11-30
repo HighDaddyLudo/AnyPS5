@@ -473,6 +473,9 @@ class Main(unittest.TestCase):
             "subprocess.run([sys.argv[1]], check=True)\n"
             "subprocess.run([sys.argv[3]], check=True)\n"
             "Path(sys.argv[2]).touch()\n", encoding="utf-8")
+        (source / "RunWrapper.cmake").write_text(
+            'execute_process(COMMAND "${PYTHON}" "${SERVER}" "${RELINKER}" cmake_fixture "${GUEST}"\n'
+            '    COMMAND_ERROR_IS_FATAL ANY)\n', encoding="utf-8")
         (source / "CMakeLists.txt").write_text(
             """cmake_minimum_required(VERSION 3.20)
 project(ChangedWrapper LANGUAGES C)
@@ -485,6 +488,10 @@ foreach(provider libkernel_sys libkernel_web)
         "${CMAKE_CURRENT_SOURCE_DIR}/core/libs/tests/test_timed_join_imports.py"
         $<TARGET_FILE:relinker> ${provider} $<TARGET_FILE:guest_timed_join_tests>)
 endforeach()
+add_test(NAME cmake_fixture COMMAND "${CMAKE_COMMAND}"
+    "-DPYTHON=${wrapper_python}" "-DSERVER=${CMAKE_CURRENT_SOURCE_DIR}/core/libs/tests/test_timed_join_imports.py"
+    "-DRELINKER=$<TARGET_FILE:relinker>" "-DGUEST=$<TARGET_FILE:guest_timed_join_tests>"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/RunWrapper.cmake")
 add_test(NAME unrelated COMMAND "${wrapper_python}" -c "raise SystemExit(1)" $<TARGET_FILE:relinker>)
 """, encoding="utf-8")
         (source / "main.c").write_text("int main(void) { return 0; }\n", encoding="utf-8")
@@ -496,7 +503,7 @@ add_test(NAME unrelated COMMAND "${wrapper_python}" -c "raise SystemExit(1)" $<T
                         f"-DCMAKE_C_COMPILER={compiler}", f"-Dwrapper_python={Path(sys.executable).as_posix()}"],
                        check=True, capture_output=True, text=True)
         self.assertEqual(self.main(build, [script]), 0)
-        for provider in ("libkernel_sys", "libkernel_web"):
+        for provider in ("libkernel_sys", "libkernel_web", "cmake_fixture"):
             self.assertTrue((build / provider).is_file(), provider)
 
     def test_registered_commands_preserve_empty_arguments(self):
