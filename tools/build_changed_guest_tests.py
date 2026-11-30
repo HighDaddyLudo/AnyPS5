@@ -10,6 +10,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_mingw_host_only_tests as host_only
+import select_tests
 from check_test_registration import testfile_commands
 from select_tests import chunks, ctest_index_file, paths
 
@@ -107,9 +108,17 @@ def script_test_patterns(changed):
     return [pattern for check, pattern in ((checks_public_headers, PUBLIC_HEADER_TESTS), (checks_nid, NID_TESTS)) if check(changed)]
 
 
+def ctest_command(build_dir):
+    try:
+        cache = select_tests.read_cmake_cache(build_dir)
+    except (OSError, UnicodeDecodeError):
+        cache = {}
+    return [select_tests.ctest_program(cache), "--test-dir", str(build_dir)]
+
+
 def ctest_tests(build_dir, *arguments):
     result = subprocess.run(
-        ["ctest", "--test-dir", str(build_dir), "--show-only=json-v1", *arguments],
+        [*ctest_command(build_dir), "--show-only=json-v1", *arguments],
         capture_output=True, text=True, encoding="utf-8", check=True)
     return json.loads(result.stdout).get("tests", [])
 
@@ -326,7 +335,7 @@ def run(build_dir, selected, targets_by_name, output_log=None, script_tests=(), 
         report_compiler_cache()
         started = time.perf_counter()
         try:
-            subprocess.run(["ctest", "--test-dir", str(build_dir), "--output-on-failure", "--timeout", "120",
+            subprocess.run([*ctest_command(build_dir), "--output-on-failure", "--timeout", "120",
                             "--parallel", "4", "--no-tests=error", "-I", selection,
                             *(["--output-log", str(output_log)] if output_log else [])], check=True)
         finally:

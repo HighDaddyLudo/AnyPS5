@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -612,6 +613,38 @@ add_test(NAME unrelated COMMAND "${wrapper_python}" -c "raise SystemExit(1)" $<T
             target = {"name": "python_target", "artifacts": [{"path": python}]}
             build_changed_guest_tests.run(build, ["python_target"], build_changed_guest_tests.target_artifact_names(target))
         self.assertEqual(sorted(path.name for path in build.glob("ran-*")), sorted(f"ran-{index}" for index in range(11)))
+        self.assertFalse((build / "unrelated").exists())
+
+    @unittest.skipUnless(shutil.which("cmake") and shutil.which("ninja"), "CMake and Ninja are required")
+    def test_runs_selected_tests_with_the_configured_ctest_outside_path(self):
+        source = Path(self.temporary.name)
+        build = source / "build"
+        empty_path = source / "empty-path"
+        empty_path.mkdir()
+        cmake = shutil.which("cmake")
+        python = Path(sys.executable).as_posix()
+        (source / "CMakeLists.txt").write_text(
+            "cmake_minimum_required(VERSION 3.20)\n"
+            "project(ConfiguredCTest LANGUAGES NONE)\n"
+            "enable_testing()\n"
+            "add_custom_target(libs)\n"
+            f'add_test(NAME public_headers COMMAND "{python}" -c "open(\'selected\', \'w\').close()")\n'
+            f'add_test(NAME unrelated COMMAND "{python}" -c "open(\'unrelated\', \'w\').close()")\n',
+            encoding="utf-8",
+        )
+        subprocess.run([cmake, "-S", str(source), "-B", str(build), "-G", "Ninja"],
+                       check=True, capture_output=True, timeout=20)
+        real_run = subprocess.run
+
+        def execute(command, **kwargs):
+            if command[0] == "cmake":
+                command = [cmake, *command[1:]]
+            return real_run(command, **{**kwargs, "capture_output": True, "timeout": 20})
+
+        with mock.patch.dict(os.environ, PATH=str(empty_path)), \
+                mock.patch.object(build_changed_guest_tests.subprocess, "run", side_effect=execute):
+            build_changed_guest_tests.run(build, [], {}, script_tests=[build_changed_guest_tests.PUBLIC_HEADER_TESTS])
+        self.assertTrue((build / "selected").is_file())
         self.assertFalse((build / "unrelated").exists())
 
     @unittest.skipUnless(shutil.which("cmake") and shutil.which("ctest"), "CMake and CTest are required")
